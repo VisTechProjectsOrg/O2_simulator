@@ -7,3 +7,6 @@
 
 # Config with real credentials (use config.h.example as template)
 src/config.h
+
+# Personal task list, kept out of git
+TODO.md

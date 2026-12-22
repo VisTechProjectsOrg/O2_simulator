@@ -8,16 +8,17 @@
 #include <Preferences.h>
 #include <esp_task_wdt.h>
 #include "config.h"
-#include "ota_updater.h"
+#include <OtaUpdates.h>
 
 // Watchdog timeout (seconds) - reboots if main loop hangs
 #define WDT_TIMEOUT 5
 
-// Firmware version
-#define FIRMWARE_VERSION "1.0.0"
 
-// NVS storage for config backup (survives SPIFFS updates)
+// NVS storage for config backup
 Preferences preferences;
+
+// The network in use: from config.h in a local build, or the board's saved one in a release.
+String wifiMode, staSsid, staPass;
 
 // Output enabled flag (for on/off toggle)
 volatile bool outputEnabled = true;
@@ -253,8 +254,14 @@ void setupWebServer() {
     request->send(204);  // No content
   });
 
-  // Serve static files from SPIFFS
-  server.serveStatic("/", SPIFFS, "/").setDefaultFile("index.html");
+  // The pages are built into the firmware (OtaUpdates); SPIFFS only holds config.json.
+  server.on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
+    OtaUpdates::sendFile(request, "/index.html");
+  });
+  // The update page used to live here; keep old bookmarks working.
+  server.on("/firmware", HTTP_GET, [](AsyncWebServerRequest* request) {
+    request->redirect("/update_firmware");
+  });
 
   // Get current config
   server.on("/config", HTTP_GET, [](AsyncWebServerRequest* request) {
@@ -283,7 +290,7 @@ void setupWebServer() {
   // Get system status (WiFi, version, output state)
   server.on("/status", HTTP_GET, [](AsyncWebServerRequest* request) {
     JsonDocument doc;
-    doc["version"] = FIRMWARE_VERSION;
+    doc["version"] = OtaUpdates::version();
     doc["outputEnabled"] = outputEnabled;
     doc["state"] = state;
     doc["stateMs"] = millis() - previousMillis;  // Time in current state
@@ -459,8 +466,8 @@ void setupWebServer() {
     request->send(200, "application/json", response);
   });
 
-  // Setup OTA update endpoints
-  setupOTA(server);
+  // Update page, POST /update and every embedded page
+  OtaUpdates::begin(server, "VisTechProjectsOrg/O2_simulator");
 
   server.begin();
 }
@@ -488,10 +495,21 @@ void setup() {
     }
   }
 
-  // Setup WiFi
-  if (String(WIFI_MODE) == "AP+STA" || String(WIFI_MODE) == "STA") {
+  // Setup WiFi. A release from GitHub is built without anyone's network and uses the one
+  // this board has saved (OtaUpdates), so an update never moves the board off its WiFi.
+  {
+    Preferences net;
+    net.begin("o2wifi", false);
+    wifiMode = WIFI_MODE;
+    staSsid = STA_SSID;
+    staPass = STA_PASS;
+    OtaUpdates::chooseNetwork(net, wifiMode, staSsid, staPass);
+    net.end();
+  }
+
+  if (wifiMode == "AP+STA" || wifiMode == "STA") {
     // Connect to existing network (with optional AP)
-    bool dualMode = String(WIFI_MODE) == "AP+STA";
+    bool dualMode = wifiMode == "AP+STA";
 
     if (dualMode) {
       WiFi.mode(WIFI_AP_STA);
@@ -510,9 +528,9 @@ void setup() {
       WiFi.mode(WIFI_STA);
     }
 
-    WiFi.begin(STA_SSID, STA_PASS);
+    WiFi.begin(staSsid.c_str(), staPass.c_str());
     Serial.print("Connecting to ");
-    Serial.print(STA_SSID);
+    Serial.print(staSsid);
 
     int attempts = 0;
     while (WiFi.status() != WL_CONNECTED && attempts < 20) {
@@ -584,21 +602,21 @@ void loop() {
   // Feed the watchdog - prevents reboot if loop is running
   esp_task_wdt_reset();
 
-  // Check for pending OTA reboot
-  handleReboot();
+  // Restart after a firmware update
+  OtaUpdates::loop();
 
   // WiFi reconnect (STA and AP+STA modes)
-  if ((String(WIFI_MODE) == "STA" || String(WIFI_MODE) == "AP+STA") && millis() - lastWifiCheck > WIFI_CHECK_INTERVAL) {
+  if ((wifiMode == "STA" || wifiMode == "AP+STA") && millis() - lastWifiCheck > WIFI_CHECK_INTERVAL) {
     lastWifiCheck = millis();
     if (WiFi.status() != WL_CONNECTED) {
       Serial.println("WiFi disconnected, reconnecting...");
       WiFi.disconnect();
-      WiFi.begin(STA_SSID, STA_PASS);
+      WiFi.begin(staSsid.c_str(), staPass.c_str());
     }
   }
 
   // Periodic mDNS re-announcement (helps with client cache issues)
-  if ((String(WIFI_MODE) == "STA" || String(WIFI_MODE) == "AP+STA") && WiFi.status() == WL_CONNECTED) {
+  if ((wifiMode == "STA" || wifiMode == "AP+STA") && WiFi.status() == WL_CONNECTED) {
     if (millis() - lastMdnsAnnounce > MDNS_ANNOUNCE_INTERVAL) {
       lastMdnsAnnounce = millis();
       MDNS.end();

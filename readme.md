@@ -43,10 +43,10 @@ Deleted your catalytic converter for "off road use"? Have a P0420/P0430 check en
    const char* STA_PASS = "YourWiFiPassword";
    ```
 
-3. **Build and upload** (PlatformIO):
+3. **Build and upload** (PlatformIO). The web pages in `web/` are built into the firmware, so
+   one upload carries everything:
    ```bash
    pio run --target upload
-   pio run --target uploadfs
    ```
 
 4. **Access the web interface:**
@@ -83,11 +83,17 @@ Note: mDNS (`o2sim.local`) only works via your home WiFi, not on the AP hotspot.
 
 *Hold times are randomized between min and max values each cycle for realistic variation. Set min and max to the same value if you want fixed (non-random) timing.
 
-## OTA Firmware Update
+## Firmware Updates
 
-1. Go to `http://o2sim.local/firmware`
-2. Drag and drop `firmware.bin` or `spiffs.bin`
-3. Wait for upload and automatic reboot
+Updates come from the [OtaUpdates](https://github.com/VisTechProjectsOrg/esp32-ota-template) library.
+
+1. Go to `http://o2sim.local/update_firmware` (or **FW Update** on the page)
+2. Press **Update to x.y.z** to install the latest GitHub release, or drag and drop a firmware `.bin`
+3. The page waits for the restart, then offers the home page
+
+A release is one `firmware.bin` with the pages inside, and keeps the board's saved WiFi. To
+release, tag and push: `git tag v1.2.3 && git push origin v1.2.3`. The shared workflow builds
+it, publishes a GitHub release and offers it to boards.
 
 ## Tips
 - Double-click the live graph to toggle between colored and solid green trace
